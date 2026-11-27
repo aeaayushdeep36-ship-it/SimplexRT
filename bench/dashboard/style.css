@@ -1,0 +1,351 @@
+/* SimplexRT — ANSI/ISA-101 + Foxglove Studio Engineering Console */
+:root {
+  --bg: #0D0F12;
+  --surface: #14171C;
+  --surface-hover: #1D222B;
+  --border: #262B33;
+  --grid: #1C2129;
+  --text: #E6EDF3;
+  --muted: #8B949E;
+  --slate: #525866;
+  --amber: #D29922;
+  --red: #F85149;
+  --green: #3FB950;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* Top Instrument Bar (40px) */
+.topbar {
+  height: 40px;
+  flex-shrink: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  gap: 12px;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.menu-glyph {
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.brand-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.topbar-center {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.vdiv {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+
+.metric {
+  color: var(--muted);
+}
+
+.metric strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.metric strong.alarm-red {
+  color: var(--red);
+}
+
+.state-pill {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.state-nominal {
+  background: #1A1E24;
+  border-color: #363C46;
+  color: var(--text);
+}
+
+.state-shield {
+  background: rgba(210, 153, 34, 0.14);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.state-fallback {
+  background: rgba(248, 81, 73, 0.14);
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.conn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+.conn-dot.conn-live {
+  background: var(--green);
+}
+
+.conn-dot.conn-warn {
+  background: var(--amber);
+}
+
+/* Main Split Workspace (60% / 40%) */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 60% 40%;
+  background: var(--bg);
+}
+
+.left-pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+#cobotCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+.viewport-hint {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--slate);
+  pointer-events: none;
+  user-select: none;
+}
+
+.right-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.telem-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  min-height: 0;
+}
+
+.telem-panel:last-child {
+  border-bottom: none;
+}
+
+.panel-timeline {
+  height: 70px;
+  flex-shrink: 0;
+}
+
+.panel-chart {
+  flex: 1 1 0;
+}
+
+.panel-jitter {
+  flex: 1.05 1 0;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  flex-shrink: 0;
+}
+
+.panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.01em;
+}
+
+.panel-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.legend-inline .leg-dash {
+  color: var(--muted);
+}
+
+.legend-inline .leg-solid {
+  color: var(--text);
+}
+
+.timeline-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timeline-arrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  line-height: 22px;
+  user-select: none;
+}
+
+#timelineCanvas,
+.panel-chart canvas,
+#jitterCanvas {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  display: block;
+}
+
+.cpu-footer {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+
+.cpu-footer span {
+  color: var(--text);
+}
+
+/* Bottom Command Toolbar (42px) */
+.toolbar {
+  height: 42px;
+  flex-shrink: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.cmd-btn {
+  appearance: none;
+  background: var(--surface);
+  color: var(--text);
+  border: none;
+  border-right: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.cmd-btn:last-child {
+  border-right: none;
+}
+
+.cmd-btn:hover {
+  background: var(--surface-hover);
+}
+
+.cmd-btn:active,
+.cmd-btn.cmd-active {
+  background: #232934;
+}
+
+.cmd-btn kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  padding: 1px 5px;
+}

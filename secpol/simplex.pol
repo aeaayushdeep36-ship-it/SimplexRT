@@ -1,0 +1,60 @@
+# SimplexRT QNX 8.0 Security Policy (secpol)
+# Compile with: secpolcompile -o build/qnx/secpol.bin secpol/simplex.pol
+#
+# Enforces least-privilege microkernel type isolation across all 4 SimplexRT
+# service domains. Defense-in-depth alongside POSIX UID/GID (0660) and
+# procmgr_ability() lockdown inside simplex-ai.
+
+type root_t;
+type plant_t;
+type gate_t;
+type ai_t;
+type telem_t;
+
+# Allow startup supervisor (root_t) to spawn each domain with its assigned type
+allow root_t self:ability {
+    spawn_setuid
+    spawn_setgid
+    settypeid:plant_t,gate_t,ai_t,telem_t
+};
+
+# ---------------------------------------------------------------------------
+# 1. plant_t (/dev/robot_hw): 2-DOF hardware simulator + dead-man watchdog
+# ---------------------------------------------------------------------------
+allow_attach plant_t /dev/robot_hw;
+allow plant_t self:ability {
+    mem_lock
+    priority
+    pathspace
+    nonroot
+};
+
+# ---------------------------------------------------------------------------
+# 2. gate_t (/dev/safety_gate): 1 kHz hard real-time Safety Gate (CPU 0)
+#    Sole authorized client of plant_t (/dev/robot_hw)
+# ---------------------------------------------------------------------------
+allow_attach gate_t /dev/safety_gate;
+allow gate_t plant_t:channel connect;
+allow gate_t self:ability {
+    mem_lock
+    priority
+    pathspace
+    nonroot
+};
+
+# ---------------------------------------------------------------------------
+# 3. ai_t (simplex-ai): Untrusted Neural Policy (CPUs 1-3, UID 2002)
+#    EXPLICITLY DENIED: plant_t channel (/dev/robot_hw), priority escalation
+# ---------------------------------------------------------------------------
+allow ai_t gate_t:channel connect;
+allow ai_t self:ability {
+    nonroot
+};
+
+# ---------------------------------------------------------------------------
+# 4. telem_t (simplex-telem): Unprivileged Read-Only Telemetry Bridge
+# ---------------------------------------------------------------------------
+allow telem_t gate_t:channel connect;
+allow telem_t self:ability {
+    nonroot
+};

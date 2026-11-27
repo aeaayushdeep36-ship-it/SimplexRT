@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""
+SimplexRT Neural Policy Trainer (PyTorch Behavior Cloning)
+
+Trains a 3-layer Feedforward MLP (8 -> 64 -> 64 -> 2, Tanh) to imitate an
+aggressive time-optimal computed-torque controller with human-obstacle
+awareness for the 2-DOF planar cobot.
+
+Exports:
+  1. core/nn_weights.bin  -- flat binary loaded into QNX SHMCTL_SEAL shared memory
+  2. core/nn_weights.h    -- fallback C11 header embedded directly in simplex-ai
+"""
+
+import argparse
+import math
+import os
+import struct
+import numpy as np
+
+try:
+    import torch
+    import torch.nn as nn
+    HAS_TORCH = True
+except ImportError:
+    HAS_TORCH = False
+
+# Physical constants (must match core/kinematics.h)
+L1, L2 = 0.50, 0.40
+LC1, LC2 = 0.25, 0.20
+M1, M2 = 2.0, 1.5
+I1 = (1.0 / 12.0) * M1 * L1 * L1
+I2 = (1.0 / 12.0) * M2 * L2 * L2
+GRAV = 9.81
+TAU1_MAX, TAU2_MAX = 40.0, 25.0
+Q2_MAX = 2.6
+QD1_MAX, QD2_MAX = 6.0, 8.0
+
+NN_MAGIC = 0x53525457  # "SRTW"
+NN_VERSION = 1
+IN_DIM, H1_DIM, H2_DIM, OUT_DIM = 8, 64, 64, 2
+
+
+def gravity_vec(q1: np.ndarray, q2: np.ndarray):
+    c1 = np.cos(q1)
+    c12 = np.cos(q1 + q2)
+    g1 = (M1 * LC1 + M2 * L1) * GRAV * c1 + M2 * LC2 * GRAV * c12
+    g2 = M2 * LC2 * GRAV * c12
+    return g1, g2
+
+
+def generate_expert_dataset(n_samples: int, seed: int = 42):
+    """Generate (state, expert_normalized_torque) pairs using an aggressive PD+FF expert."""
+    rng = np.random.default_rng(seed)
+    q1 = rng.uniform(-math.pi, math.pi, n_samples)
+    q2 = rng.uniform(-Q2_MAX, Q2_MAX, n_samples)
+    qd1 = rng.uniform(-QD1_MAX * 0.7, QD1_MAX * 0.7, n_samples)
+    qd2 = rng.uniform(-QD2_MAX * 0.7, QD2_MAX * 0.7, n_samples)
+    t1 = rng.uniform(-math.pi * 0.85, math.pi * 0.85, n_samples)
+    t2 = rng.uniform(-Q2_MAX * 0.85, Q2_MAX * 0.85, n_samples)
+    hx = rng.uniform(-1.2, 1.2, n_samples)
+    hy = rng.uniform(-1.2, 1.2, n_samples)
+
+    # Aggressive computed-torque-style tracking (residual above gravity feedforward)
+    kp1, kp2 = 120.0, 75.0
+    kd1, kd2 = 14.0, 8.5
+    u1_res = kp1 * (t1 - q1) - kd1 * qd1
+    u2_res = kp2 * (t2 - q2) - kd2 * qd2
+
+    # Mild repulsive potential bias when human is near end-effector
+    ee_x = L1 * np.cos(q1) + L2 * np.cos(q1 + q2)
+    ee_y = L1 * np.sin(q1) + L2 * np.sin(q1 + q2)
+    dx, dy = ee_x - hx, ee_y - hy
+    dist = np.sqrt(dx * dx + dy * dy) + 1e-6
+    near = dist < 0.35
+    rep_mag = np.where(near, 10.0 * (0.35 - dist) / 0.35, 0.0)
+    fx = rep_mag * (dx / dist)
+    fy = rep_mag * (dy / dist)
+
+    # Map repulsive Cartesian force to joint torque via J^T
+    s1, c1 = np.sin(q1), np.cos(q1)
+    s12, c12 = np.sin(q1 + q2), np.cos(q1 + q2)
+    u1_res += (-L1 * s1 - L2 * s12) * fx + (L1 * c1 + L2 * c12) * fy
+    u2_res += (-L2 * s12) * fx + (L2 * c12) * fy
+
+    # Normalized target in (-1, 1) matching nn_policy.c output scaling
+    y1 = np.tanh(u1_res / TAU1_MAX)
+    y2 = np.tanh(u2_res / TAU2_MAX)
+
+    X = np.stack([
+        q1 / math.pi,
+        q2 / Q2_MAX,
+        qd1 / QD1_MAX,
+        qd2 / QD2_MAX,
+        t1 / math.pi,
+        t2 / Q2_MAX,
+        hx,
+        hy,
+    ], axis=1).astype(np.float32)
+    Y = np.stack([y1, y2], axis=1).astype(np.float32)
+    return X, Y
+
+
+class PolicyMLP(nn.Module if HAS_TORCH else object):
+    def __init__(self):
+        super().__init__()
+        self.fc1 = nn.Linear(IN_DIM, H1_DIM)
+        self.fc2 = nn.Linear(H1_DIM, H2_DIM)
+        self.fc3 = nn.Linear(H2_DIM, OUT_DIM)
+
+    def forward(self, x):
+        x = torch.tanh(self.fc1(x))
+        x = torch.tanh(self.fc2(x))
+        return torch.tanh(self.fc3(x))
+
+
+def export_weights(w1, b1, w2, b2, w3, b3, bin_path: str, hdr_path: str):
+    """Write core/nn_weights.bin and core/nn_weights.h matching core/nn_policy.h."""
+    os.makedirs(os.path.dirname(bin_path), exist_ok=True)
+    header = struct.pack("<6I", NN_MAGIC, NN_VERSION, IN_DIM, H1_DIM, H2_DIM, OUT_DIM)
+    arrays = [
+        np.asarray(w1, dtype="<f4").ravel(),
+        np.asarray(b1, dtype="<f4").ravel(),
+        np.asarray(w2, dtype="<f4").ravel(),
+        np.asarray(b2, dtype="<f4").ravel(),
+        np.asarray(w3, dtype="<f4").ravel(),
+        np.asarray(b3, dtype="<f4").ravel(),
+    ]
+    with open(bin_path, "wb") as f:
+        f.write(header)
+        for arr in arrays:
+            f.write(arr.tobytes())
+    print(f"[export] Wrote binary weights: {bin_path} ({os.path.getsize(bin_path)} bytes)")
+
+    def fmt_arr(name, arr):
+        vals = [f"{float(v):.6f}f" for v in arr]
+        lines = []
+        for i in range(0, len(vals), 8):
+            lines.append("    " + ", ".join(vals[i:i + 8]))
+        return f"static const float NN_TRAINED_{name}[{len(vals)}] = {{\n" + ",\n".join(lines) + "\n};\n"
+
+    with open(hdr_path, "w", encoding="utf-8") as f:
+        f.write("#ifndef SIMPLEXRT_NN_WEIGHTS_H\n#define SIMPLEXRT_NN_WEIGHTS_H\n\n")
+        f.write('#include "nn_policy.h"\n#include <string.h>\n\n')
+        f.write("/* Auto-generated by training/train_policy.py */\n")
+        f.write(fmt_arr("W1", arrays[0]))
+        f.write(fmt_arr("B1", arrays[1]))
+        f.write(fmt_arr("W2", arrays[2]))
+        f.write(fmt_arr("B2", arrays[3]))
+        f.write(fmt_arr("W3", arrays[4]))
+        f.write(fmt_arr("B3", arrays[5]))
+        f.write(
+            "\nstatic inline void nn_weights_fill_default(nn_weights_t *w) {\n"
+            "    w->magic   = NN_MAGIC;\n"
+            "    w->version = NN_VERSION;\n"
+            "    w->in_dim  = NN_IN_DIM;\n"
+            "    w->h1_dim  = NN_H1_DIM;\n"
+            "    w->h2_dim  = NN_H2_DIM;\n"
+            "    w->out_dim = NN_OUT_DIM;\n"
+            "    memcpy(w->w1, NN_TRAINED_W1, sizeof(w->w1));\n"
+            "    memcpy(w->b1, NN_TRAINED_B1, sizeof(w->b1));\n"
+            "    memcpy(w->w2, NN_TRAINED_W2, sizeof(w->w2));\n"
+            "    memcpy(w->b2, NN_TRAINED_B2, sizeof(w->b2));\n"
+            "    memcpy(w->w3, NN_TRAINED_W3, sizeof(w->w3));\n"
+            "    memcpy(w->b3, NN_TRAINED_B3, sizeof(w->b3));\n"
+            "}\n\n#endif /* SIMPLEXRT_NN_WEIGHTS_H */\n"
+        )
+    print(f"[export] Wrote C11 header:     {hdr_path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Train SimplexRT 8->64->64->2 neural policy")
+    parser.add_argument("--samples", type=int, default=60000)
+    parser.add_argument("--epochs", type=int, default=35)
+    parser.add_argument("--batch-size", type=int, default=512)
+    parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--bin-out", default="core/nn_weights.bin")
+    parser.add_argument("--hdr-out", default="core/nn_weights.h")
+    args = parser.parse_args()
+
+    if not HAS_TORCH:
+        raise RuntimeError(
+            "PyTorch is required to run training/train_policy.py. "
+            "Install with: pip install torch numpy"
+        )
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"[train] Generating {args.samples} expert demonstrations on {device}...")
+    X_np, Y_np = generate_expert_dataset(args.samples)
+    ds = torch.utils.data.TensorDataset(torch.from_numpy(X_np), torch.from_numpy(Y_np))
+    loader = torch.utils.data.DataLoader(ds, batch_size=args.batch_size, shuffle=True)
+
+    model = PolicyMLP().to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
+    loss_fn = nn.MSELoss()
+
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        total_loss = 0.0
+        for xb, yb in loader:
+            xb, yb = xb.to(device), yb.to(device)
+            opt.zero_grad()
+            pred = model(xb)
+            loss = loss_fn(pred, yb)
+            loss.backward()
+            opt.step()
+            total_loss += loss.item() * len(xb)
+        sched.step()
+        if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:
+            print(f"  Epoch {epoch:2d}/{args.epochs} | MSE = {total_loss / len(ds):.6f}")
+
+    model.cpu().eval()
+    with torch.no_grad():
+        export_weights(
+            model.fc1.weight.numpy(), model.fc1.bias.numpy(),
+            model.fc2.weight.numpy(), model.fc2.bias.numpy(),
+            model.fc3.weight.numpy(), model.fc3.bias.numpy(),
+            args.bin_out, args.hdr_out,
+        )
+
+
+if __name__ == "__main__":
+    main()

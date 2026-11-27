@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SimplexRT — QNX 8.0 Physical AI Safety Console</title>
+  <link rel="stylesheet" href="style.css?v=2" />
+</head>
+<body>
+  <div class="shell">
+    <!-- Top Instrument Bar (40px) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="menu-glyph" aria-hidden="true">≡</span>
+        <span class="brand-name">SimplexRT</span>
+        <span class="brand-sub">QNX SDP 8.0 · 1 kHz</span>
+      </div>
+
+      <div class="topbar-center">
+        <span id="statePill" class="state-pill state-nominal">STATE: AI_NOMINAL</span>
+        <span class="vdiv"></span>
+        <span class="metric">LOOP: <strong id="topLoop">1000 Hz</strong></span>
+        <span class="vdiv"></span>
+        <span class="metric">MISSED: <strong id="topMissed">0</strong></span>
+        <span class="vdiv"></span>
+        <span class="metric">SWITCH: <strong id="topSwitch">0.0 µs</strong></span>
+        <span class="vdiv"></span>
+        <span class="metric">HAM: <strong id="topHam">0</strong></span>
+        <span class="vdiv"></span>
+        <span class="metric">EACCES: <strong id="topEacces">0</strong></span>
+      </div>
+
+      <div class="topbar-right">
+        <span id="connDot" class="conn-dot conn-warn"></span>
+        <span id="connText" class="conn-text">CONNECTING</span>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace (60% CAD Viewport / 40% Stacked Telemetry) -->
+    <main class="workspace">
+      <section class="left-pane">
+        <canvas id="cobotCanvas"></canvas>
+        <div class="viewport-hint">Drag: Human Hand &nbsp;·&nbsp; Shift+Click: Waypoint</div>
+      </section>
+
+      <aside class="right-pane">
+        <!-- Panel 1: State Timeline Ribbon -->
+        <div class="telem-panel panel-timeline">
+          <div class="panel-head">
+            <span class="panel-title">State Timeline Ribbon</span>
+            <span id="timelineMeta" class="panel-meta">60s window</span>
+          </div>
+          <div class="timeline-wrap">
+            <span class="timeline-arrow">&lt;</span>
+            <canvas id="timelineCanvas"></canvas>
+            <span class="timeline-arrow">&gt;</span>
+          </div>
+        </div>
+
+        <!-- Panel 2: Separation Distance d(t) -->
+        <div class="telem-panel panel-chart">
+          <div class="panel-head">
+            <span class="panel-title">Separation Distance d(t) [m]</span>
+            <span id="distReadout" class="panel-meta">d = 0.00 m</span>
+          </div>
+          <canvas id="distCanvas"></canvas>
+        </div>
+
+        <!-- Panel 3: Torque Envelope -->
+        <div class="telem-panel panel-chart">
+          <div class="panel-head">
+            <span class="panel-title">Torque Envelope [N·m]</span>
+            <span class="panel-meta legend-inline">
+              <span class="leg-dash">--</span> raw AI &nbsp;
+              <span class="leg-solid">—</span> safe out
+            </span>
+          </div>
+          <canvas id="torqueCanvas"></canvas>
+        </div>
+
+        <!-- Panel 4: 1 kHz Loop Jitter Histogram + CPU Partition Footer -->
+        <div class="telem-panel panel-jitter">
+          <div class="panel-head">
+            <span class="panel-title">1 kHz Loop Jitter [µs]</span>
+            <span id="jitterStats" class="panel-meta">p50: 0 µs &nbsp; p99: 0 µs &nbsp; max: 0 µs</span>
+          </div>
+          <canvas id="jitterCanvas"></canvas>
+          <div class="cpu-footer">
+            <div>CPU 0: <span>simplex-gate (FIFO 60)</span> &amp; <span>simplex-plant (FIFO 55)</span></div>
+            <div>CPUs 1-3: <span>simplex-ai (SPORADIC 15/8)</span> · <span>UID 2002</span></div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Command Toolbar (42px) -->
+    <footer class="toolbar">
+      <button class="cmd-btn" data-fault="f2-human" onclick="injectFault('f2-human', this)">
+        <kbd>F2</kbd><span>Human Intrusion</span>
+      </button>
+      <button class="cmd-btn" data-fault="f3-nan" onclick="injectFault('f3-nan', this)">
+        <kbd>F3</kbd><span>NaN Spike</span>
+      </button>
+      <button class="cmd-btn" data-fault="f4-hang" onclick="injectFault('f4-hang', this)">
+        <kbd>F4</kbd><span>Hang / HAM</span>
+      </button>
+      <button class="cmd-btn" data-fault="f5-kill-flood" onclick="injectFault('f5-kill-flood', this)">
+        <kbd>F5</kbd><span>Kill + Flood</span>
+      </button>
+      <button class="cmd-btn" data-fault="f6-escape" onclick="injectFault('f6-escape', this)">
+        <kbd>F6</kbd><span>Sec Escape</span>
+      </button>
+      <button class="cmd-btn" data-fault="clear" onclick="injectFault('clear', this)">
+        <kbd>R</kbd><span>Reset</span>
+      </button>
+    </footer>
+  </div>
+
+  <script src="app.js?v=3"></script>
+</body>
+</html>
