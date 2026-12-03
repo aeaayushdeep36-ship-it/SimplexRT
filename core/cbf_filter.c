@@ -119,6 +119,18 @@ void cbf_filter_apply(const double q[2], const double qd[2],
     res->shield_active = false;
     res->infeasible    = false;
 
+    if (!isfinite(q[0]) || !isfinite(q[1]) || !isfinite(qd[0]) || !isfinite(qd[1]) ||
+        !isfinite(human_pos[0]) || !isfinite(human_pos[1]) ||
+        !isfinite(tau_ai[0]) || !isfinite(tau_ai[1])) {
+        res->tau_safe[0] = 0.0;
+        res->tau_safe[1] = 0.0;
+        res->barrier_h   = -1.0;
+        res->dist_ee     = 0.0;
+        res->dist_elbow  = 0.0;
+        res->infeasible  = true;
+        return;
+    }
+
     if (!cobot_inertia_inverse(q, Minv)) {
         res->tau_safe[0] = 0.0;
         res->tau_safe[1] = 0.0;
@@ -146,6 +158,9 @@ void cbf_filter_apply(const double q[2], const double qd[2],
 
     double u[2];
     cobot_clamp_torque(tau_ai, u);
+    if (fabs(u[0] - tau_ai[0]) > 1e-12 || fabs(u[1] - tau_ai[1]) > 1e-12) {
+        res->shield_active = true;
+    }
 
     /* ISO/TS 15066 Speed Scaling inside warning annulus (r_safe < dist < r_warn) */
     if (c_ee.dist > CBF_R_SAFE && c_ee.dist < CBF_R_WARN) {
@@ -178,15 +193,19 @@ void cbf_filter_apply(const double q[2], const double qd[2],
     if (ok && !project_halfspace(second, u, &res->shield_active)) {
         ok = false;
     }
-    /* One re-check pass on primary constraint if second projection perturbed it */
+    /* Re-verify both constraints against CBF_VERIFY_TOL after projection + clamping */
     if (ok) {
         const double lhs1 = first->a[0] * u[0] + first->a[1] * u[1];
         if (lhs1 < first->psi_req - CBF_VERIFY_TOL) {
             if (!project_halfspace(first, u, &res->shield_active)) {
                 ok = false;
             }
-            const double lhs2 = second->a[0] * u[0] + second->a[1] * u[1];
-            if (lhs2 < second->psi_req - CBF_VERIFY_TOL) {
+        }
+        if (ok) {
+            const double lhs1_final = first->a[0] * u[0] + first->a[1] * u[1];
+            const double lhs2_final = second->a[0] * u[0] + second->a[1] * u[1];
+            if (lhs1_final < first->psi_req - CBF_VERIFY_TOL ||
+                lhs2_final < second->psi_req - CBF_VERIFY_TOL) {
                 ok = false;
             }
         }

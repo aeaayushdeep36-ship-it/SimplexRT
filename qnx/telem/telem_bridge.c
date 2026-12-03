@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 #include <sched.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,6 +75,10 @@ static bool read_latest_telem(const telem_shm_t *shm, telem_sample_t *sample_out
     return false;
 }
 
+static const char *ALLOWED_FAULTS[] = {
+    "f2-human", "f3-nan", "f4-hang", "f5-kill-flood", "f6-escape", "clear", NULL
+};
+
 static void handle_cmd_line(int fd_gate, const char *line) {
     double a0 = 0.0, a1 = 0.0;
     char fault_name[32] = {0};
@@ -88,9 +93,24 @@ static void handle_cmd_line(int fd_gate, const char *line) {
         ctl_cmd_t ctl = { .cmd_type = CTL_CMD_RESET_STATS, .fault_code = 0, .arg0 = 0.0, .arg1 = 0.0 };
         devctl(fd_gate, DCMD_GATE_CTL, &ctl, sizeof(ctl), NULL);
     } else if (sscanf(line, "FAULT %31s", fault_name) == 1) {
-        char cmd[128];
-        snprintf(cmd, sizeof(cmd), "PATH=/data/simplexrt/bin:$PATH simplex-ctl fault %s >/dev/null 2>&1 &", fault_name);
-        (void)system(cmd);
+        const char *matched = NULL;
+        for (int i = 0; ALLOWED_FAULTS[i] != NULL; ++i) {
+            if (strcmp(fault_name, ALLOWED_FAULTS[i]) == 0) {
+                matched = ALLOWED_FAULTS[i];
+                break;
+            }
+        }
+        if (matched != NULL) {
+            extern char **environ;
+            pid_t child = -1;
+            char *const argv_ctl[] = {
+                "/data/simplexrt/bin/simplex-ctl",
+                "fault",
+                (char *)matched,
+                NULL
+            };
+            (void)posix_spawn(&child, argv_ctl[0], NULL, NULL, argv_ctl, environ);
+        }
     }
 }
 
@@ -99,8 +119,8 @@ int main(void) {
     signal(SIGTERM, on_sig);
     signal(SIGPIPE, SIG_IGN);
 
-    /* Pin to CPUs 1-3, SCHED_OTHER prio 10 */
-    unsigned runmask = 0x0Eu;
+    /* Pin to CPU 3 (off CPU 0), SCHED_OTHER prio 10 */
+    unsigned runmask = 0x08u;
     ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask);
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));

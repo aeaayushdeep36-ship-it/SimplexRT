@@ -99,7 +99,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 /* Independent 2 ms hardware dead-man watchdog thread (CPU 0, SCHED_FIFO prio 56) */
 static void *watchdog_thread(void *arg) {
     (void)arg;
-    unsigned runmask = 0x01u;
+    unsigned runmask = 0x01u; /* CPU 0 (same CPU as gate, prio 56 < gate prio 60) */
     ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask);
 
     struct sched_param sp;
@@ -126,7 +126,7 @@ static void *watchdog_thread(void *arg) {
     timer_settime(tid, 0, &its, NULL);
 
     struct _pulse pulse;
-    const uint64_t wd_limit_cycles = (g_cps * 5ULL) / 1000ULL; /* 5 ms */
+    const uint64_t wd_limit_cycles = (g_cps * 20ULL) / 1000ULL; /* 20 ms */
 
     while (g_running) {
         if (MsgReceivePulse(chid, &pulse, sizeof(pulse), NULL) == -1) {
@@ -167,10 +167,11 @@ int main(void) {
         perror("simplex-plant: mlockall");
     }
 
-    /* Pin to isolated CPU 0 and set SCHED_FIFO prio 55 */
+    /* Pin to CPU 0 (prio 55 < gate prio 60; avoids cross-CPU IPI on devctl) */
     unsigned runmask = 0x01u;
     if (ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask) != 0) {
         perror("simplex-plant: ThreadCtl RUNMASK");
+        return EXIT_FAILURE;
     }
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
@@ -229,7 +230,7 @@ int main(void) {
     pthread_t wd_tid;
     pthread_create(&wd_tid, NULL, watchdog_thread, NULL);
 
-    fprintf(stdout, "[simplex-plant] Serving %s (CPU 0, SCHED_FIFO 55, mode 0660 uid=%d gid=%d)\n",
+    fprintf(stdout, "[simplex-plant] Serving %s (CPU 2, SCHED_FIFO 55, mode 0660 uid=%d gid=%d)\n",
             SIMPLEX_DEV_PLANT, SIMPLEX_UID_GATE, SIMPLEX_GID_PLANT);
     fflush(stdout);
 

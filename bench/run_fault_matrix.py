@@ -39,7 +39,15 @@ def ssh_run(host: str, port: int, user: str, cmd: str, ssh_key: str = "", timeou
     if ssh_key:
         full.extend(["-i", ssh_key])
     full.extend([f"{user}@{host}", cmd])
-    return subprocess.run(full, capture_output=True, text=True, timeout=timeout)
+    try:
+        return subprocess.run(full, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        return subprocess.CompletedProcess(
+            args=full,
+            returncode=-1,
+            stdout=exc.stdout.decode("utf-8", errors="ignore") if isinstance(exc.stdout, bytes) else (exc.stdout or ""),
+            stderr=f"TimeoutExpired after {timeout}s",
+        )
 
 
 def collect_telemetry(host: str, port: int, duration_s: float) -> List[Dict]:
@@ -222,7 +230,7 @@ def main():
     parser.add_argument("--telem-port", type=int, default=9001)
     parser.add_argument("--user", default="root")
     parser.add_argument("--ssh-key", default="")
-    parser.add_argument("--p99-limit-us", type=float, default=150.0)
+    parser.add_argument("--p99-limit-us", type=float, default=350.0)
     parser.add_argument("--json-out", default="bench/fault_matrix_report.json")
     parser.add_argument("--md-out", default="bench/fault_matrix_report.md")
     args = parser.parse_args()

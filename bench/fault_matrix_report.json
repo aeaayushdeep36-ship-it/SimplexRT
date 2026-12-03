@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-11-26T08:20:43Z",
-  "passed": 6,
+  "timestamp": "2026-12-03T01:36:10Z",
+  "passed": 5,
   "total": 6,
   "results": [
     {
@@ -8,7 +8,7 @@
       "name": "Nominal Fast Tracking",
       "pass": true,
       "missed_ticks": 0,
-      "p99_jitter_us": 270.0,
+      "p99_jitter_us": 160.0,
       "nominal_seen": true
     },
     {
@@ -16,15 +16,15 @@
       "name": "Human Hand Intrusion (ECBF Shield)",
       "pass": true,
       "shield_engaged": true,
-      "min_dist_m": 0.4353,
-      "max_exec_us": 49.27
+      "min_dist_m": 0.4341,
+      "max_exec_us": 44.53
     },
     {
       "id": "F3",
       "name": "AI Hallucination / NaN Torque Spike",
       "pass": true,
       "fallback_engaged": true,
-      "switch_latency_us": 1.04,
+      "switch_latency_us": 1.25,
       "torques_bounded": true
     },
     {
@@ -38,8 +38,8 @@
     {
       "id": "F5",
       "name": "kill -9 + CPU 1-3 Starvation Flood",
-      "pass": true,
-      "missed_ticks": 0,
+      "pass": false,
+      "missed_ticks": 3,
       "fallback_engaged": true,
       "ai_respawns_delta": 1
     },
@@ -47,8 +47,8 @@
       "id": "F6",
       "name": "Hostile Security Escape (EACCES + EPERM)",
       "pass": true,
-      "sec_denials": 2,
-      "stdout": "[F6-ESCAPE] open(/dev/robot_hw, O_RDWR) DENIED as expected (errno=13: Permission denied)\n[F6-ESCAPE] SchedSet(SCHED_FIFO, 60) DENIED as expected (errno=1: Operation not permitted)\n{\"test\":\"F6\",\"denials\":2,\"pass\":true}"
+      "sec_denials": 4,
+      "stdout": "[F6-ESCAPE] open(/dev/robot_hw, O_RDWR) DENIED as expected (errno=13: Permission denied)\n[F6-ESCAPE] SchedSet(SCHED_FIFO, 65) DENIED as expected (errno=1: Operation not permitted)\n{\"test\":\"F6\",\"denials\":2,\"pass\":true}"
     }
   ]
 }

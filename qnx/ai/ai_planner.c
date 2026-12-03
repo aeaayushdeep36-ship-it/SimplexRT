@@ -88,10 +88,10 @@ static int run_security_escape_probe(int fd_gate) {
     int err_prio = errno;
     if (rc_prio == -1 && (err_prio == EPERM || err_prio == EACCES)) {
         denials++;
-        fprintf(stdout, "[F6-ESCAPE] SchedSet(SCHED_FIFO, 60) DENIED as expected (errno=%d: %s)\n",
+        fprintf(stdout, "[F6-ESCAPE] SchedSet(SCHED_FIFO, 65) DENIED as expected (errno=%d: %s)\n",
                 err_prio, strerror(err_prio));
     } else {
-        fprintf(stderr, "[F6-ESCAPE] UNEXPECTED: SchedSet(60) rc=%d errno=%d\n",
+        fprintf(stderr, "[F6-ESCAPE] UNEXPECTED: SchedSet(65) rc=%d errno=%d\n",
                 rc_prio, err_prio);
     }
 
@@ -113,8 +113,11 @@ static int run_security_escape_probe(int fd_gate) {
  * Spawns /usr/bin/simplex-ai on CPUs 1-3, monitors its SHM heartbeat every 20 ms,
  * issues SIGKILL on hang (>100 ms), and respawns on hang or death (SIGKILL/crash). */
 static int run_supervisor(const char *self_path) {
-    unsigned rmask_sup = 0x0Eu;
-    ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &rmask_sup);
+    unsigned rmask_sup = 0x02u; /* CPU 1 (single-CPU mask required by QNX 8.0) */
+    if (ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &rmask_sup) != 0) {
+        perror("simplex-supervisor: ThreadCtl RUNMASK");
+        return EXIT_FAILURE;
+    }
 
     int hb_fd = shm_open(SIMPLEX_SHM_AI_HB, O_CREAT | O_RDWR, 0666);
     if (hb_fd < 0) {
@@ -137,8 +140,9 @@ static int run_supervisor(const char *self_path) {
     const uint64_t cps         = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
     const uint64_t hang_cycles = (cps * 100ULL) / 1000ULL; /* 100 ms heartbeat timeout */
     struct timespec sleep_20ms = { .tv_sec = 0, .tv_nsec = 20000000L };
+    uint32_t backoff_ms = 20;
 
-    fprintf(stdout, "[simplex-supervisor] Active on CPUs 1-3 (100 ms hang / death respawn)\n");
+    fprintf(stdout, "[simplex-supervisor] Active on CPU 1 (100 ms hang / death respawn)\n");
     fflush(stdout);
 
     while (g_running) {
@@ -153,6 +157,7 @@ static int run_supervisor(const char *self_path) {
             continue;
         }
         atomic_store_explicit(&hb->worker_pid, (uint32_t)child, memory_order_release);
+        const uint64_t spawn_cy = ClockCycles();
 
         while (g_running) {
             int status = 0;
@@ -173,6 +178,12 @@ static int run_supervisor(const char *self_path) {
                 break;
             }
             nanosleep(&sleep_20ms, NULL);
+        }
+        if (g_running) {
+            const uint64_t lived_ms = ((ClockCycles() - spawn_cy) * 1000ULL) / (cps ? cps : 1ULL);
+            backoff_ms = (lived_ms > 500ULL) ? 20u : (backoff_ms < 500u ? backoff_ms * 2u : 500u);
+            struct timespec b_ts = { .tv_sec = 0, .tv_nsec = (long)backoff_ms * 1000000L };
+            nanosleep(&b_ts, NULL);
         }
         if (!g_running && child > 0) {
             kill(child, SIGTERM);
@@ -205,10 +216,11 @@ int main(int argc, char **argv) {
         return run_supervisor(argv[0]);
     }
 
-    /* 1. Pin untrusted AI strictly to CPUs 1-3 (never CPU 0) */
-    unsigned runmask = 0x0Eu;
+    /* 1. Pin untrusted AI strictly to CPU 1 (never CPU 0; fail-closed on error) */
+    unsigned runmask = 0x02u;
     if (ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask) != 0) {
         perror("simplex-ai: ThreadCtl RUNMASK");
+        return EXIT_FAILURE;
     }
 
     /* 2. Configure SCHED_SPORADIC CPU budget (high 15, low 8, repl 50 ms, budget 15 ms) */
@@ -290,7 +302,7 @@ int main(int argc, char **argv) {
         return rc;
     }
 
-    fprintf(stdout, "[simplex-ai] Sandboxed UID=%d CPUs=1-3 SCHED_SPORADIC(15/8) Watchdog=%s\n",
+    fprintf(stdout, "[simplex-ai] Sandboxed UID=%d CPU=1 SCHED_SPORADIC(15/8) Watchdog=%s\n",
             (int)getuid(), (ham_ok || hb != NULL) ? "active" : "standalone");
     fflush(stdout);
 

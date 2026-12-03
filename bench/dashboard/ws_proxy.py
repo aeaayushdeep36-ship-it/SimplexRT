@@ -116,6 +116,7 @@ class ThreadingHTTPServer(http.server.ThreadingHTTPServer):
 def main():
     parser = argparse.ArgumentParser(description="SimplexRT Dashboard WebSocket Proxy")
     parser.add_argument("--http-port", type=int, default=8080)
+    parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--qnx-host", default="127.0.0.1")
     parser.add_argument("--telem-port", type=int, default=9001)
     parser.add_argument("--cmd-port", type=int, default=9002)
@@ -126,8 +127,8 @@ def main():
     DashboardHandler.telem_port = args.telem_port
     DashboardHandler.cmd_port = args.cmd_port
 
-    srv = ThreadingHTTPServer(("0.0.0.0", args.http_port), DashboardHandler)
-    print(f"[dashboard] Open http://localhost:{args.http_port} (bridging QNX {args.qnx_host}:{args.telem_port})")
+    srv = ThreadingHTTPServer((args.bind, args.http_port), DashboardHandler)
+    print(f"[dashboard] Open http://{args.bind}:{args.http_port} (bridging QNX {args.qnx_host}:{args.telem_port})")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

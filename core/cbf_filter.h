@@ -16,7 +16,7 @@ extern "C" {
 #define CBF_K1              24.0
 #define CBF_K0              144.0
 #define CBF_EPS_SING        1e-5
-#define CBF_VERIFY_TOL      1e-3
+#define CBF_VERIFY_TOL      1e-6
 
 /* ISO/TS 15066 near-boundary end-effector speed cap (m/s) */
 #define CBF_WARN_SPEED_MAX  0.25

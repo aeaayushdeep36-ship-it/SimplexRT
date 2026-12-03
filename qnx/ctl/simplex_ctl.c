@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
             }
             int rc = system(
                 "for c in 1 2 3; do "
-                "  on -C $c -p 20 sh -c 'i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done' & "
+                "  on -C $c -p 20 sh -c 'i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done' >/dev/null 2>&1 & "
                 "done");
             return (rc == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
         } else if (strcmp(f, "f6-escape") == 0) {

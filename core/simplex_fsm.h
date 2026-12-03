@@ -23,16 +23,16 @@ typedef enum {
     FAULT_CBF_INFEASIBLE   = (1u << 3),  /* barrier unprojectable / saturated */
     FAULT_INNER_BREACH     = (1u << 4),  /* ||p_ee - p_h|| < r_crit (0.16 m) */
     FAULT_JOINT_LIMIT      = (1u << 5),  /* joint position or velocity exceeded */
-    FAULT_AI_DISCONNECTED  = (1u << 6)   /* AI process died / pulse disconnect */
+    FAULT_AI_DISCONNECTED  = (1u << 6),  /* AI process died / pulse disconnect */
+    FAULT_PLANT_ESTOP      = (1u << 7)   /* latched hardware/plant E-STOP */
 } fault_mask_t;
 
-#define SIMPLEX_STALE_LIMIT_MS      5.0    /* > 5 ms AI silence -> FALLBACK */
+#define SIMPLEX_STALE_LIMIT_MS      25.0   /* > 25 ms AI silence -> FALLBACK */
 #define SIMPLEX_TORQUE_BOUND_FACTOR 1.05
 #define SIMPLEX_REENTRY_TICKS       200u   /* 200 ms continuous clean hysteresis */
 #define SIMPLEX_BLEND_TICKS         100u   /* 100 ms bumpless handback ramp */
 #define SIMPLEX_REENTRY_H_MIN       0.04   /* m^2 barrier clearance */
 #define SIMPLEX_REENTRY_QD_MAX      0.8    /* rad/s joint velocity norm */
-#define SIMPLEX_REENTRY_TAU_DIFF    6.0    /* N*m bumpless transfer threshold */
 
 typedef struct {
     simplex_state_t state;

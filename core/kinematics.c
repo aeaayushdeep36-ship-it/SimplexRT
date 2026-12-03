@@ -105,7 +105,11 @@ void cobot_forward_accel(const double q[2], const double qd[2],
                          const double u[2], double qdd[2]) {
     double Minv[2][2];
     double hC[2], G[2];
-    cobot_inertia_inverse(q, Minv);
+    if (!cobot_inertia_inverse(q, Minv)) {
+        qdd[0] = 0.0;
+        qdd[1] = 0.0;
+        return;
+    }
     cobot_coriolis_vec(q, qd, hC);
     cobot_gravity_vec(q, G);
 

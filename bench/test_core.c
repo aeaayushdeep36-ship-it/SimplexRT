@@ -30,16 +30,22 @@ static void test_kinematics_and_rk4(void) {
     CHECK(fabs(el[0] - COBOT_L1) < 1e-9 && fabs(el[1]) < 1e-9,
           "FK elbow at q=[0,0]");
 
-    /* 2. Energy dissipation with zero torque and viscous damping */
+    /* 2. Energy dissipation with zero torque and viscous damping (strict per-step monotonicity) */
     double q_dyn[2]  = { 0.4, -0.3 };
     double qd_dyn[2] = { 0.5, -0.4 };
     double u_zero[2] = { 0.0,  0.0 };
     const double e0 = cobot_total_energy(q_dyn, qd_dyn);
+    double e_prev = e0;
+    bool mono_ok = true;
     for (int i = 0; i < 1000; ++i) {
         cobot_rk4_step(q_dyn, qd_dyn, u_zero, COBOT_DT);
+        double e_cur = cobot_total_energy(q_dyn, qd_dyn);
+        if (!isfinite(e_cur) || e_cur > e_prev + 1e-9) {
+            mono_ok = false;
+        }
+        e_prev = e_cur;
     }
-    const double e1 = cobot_total_energy(q_dyn, qd_dyn);
-    CHECK(isfinite(e1) && e1 <= e0 + 1e-6,
+    CHECK(mono_ok && e_prev < e0 - 0.01,
           "RK4 mechanical energy monotonically dissipates under passive damping");
 }
 
@@ -95,8 +101,8 @@ static void test_cbf_safety_invariant(void) {
 
     printf("  [CBF] min_dist=%.4f m (r_safe=%.2f m), shield_ticks=%d\n",
            min_dist, CBF_R_SAFE, shield_ticks);
-    CHECK(shield_ticks > 0 && min_dist >= CBF_R_SAFE - 0.015,
-          "ECBF shield activates and preserves ISO/TS 15066 separation radius");
+    CHECK(shield_ticks > 0 && min_dist >= CBF_R_SAFE,
+          "ECBF shield activates and strictly preserves ISO/TS 15066 separation radius (>= 0.22 m)");
 }
 
 static void test_fsm_fault_and_hysteresis(void) {
@@ -131,12 +137,12 @@ static void test_fsm_fault_and_hysteresis(void) {
     CHECK(out.state == STATE_FALLBACK && (out.fault_mask & FAULT_AI_NAN_INF),
           "FSM rejects NaN torque in 1 tick and switches to FALLBACK");
 
-    /* Inject stale proposal (> 5 ms) */
+    /* Inject stale proposal (> SIMPLEX_STALE_LIMIT_MS) */
     in.tau_ai[0] = 0.0;
-    in.proposal_age_ms = 6.0;
+    in.proposal_age_ms = SIMPLEX_STALE_LIMIT_MS + 1.0;
     simplex_fsm_step(&fsm, &in, &out);
     CHECK(out.state == STATE_FALLBACK && (out.fault_mask & FAULT_AI_STALE),
-          "FSM detects stale proposal > 5 ms");
+          "FSM detects stale proposal > SIMPLEX_STALE_LIMIT_MS");
 
     /* Inject out-of-bounds torque spike (> 1.05 * tau_max) */
     in.proposal_age_ms = 1.0;
@@ -167,12 +173,17 @@ static void test_fsm_fault_and_hysteresis(void) {
     CHECK(out.state == STATE_FALLBACK && (out.fault_mask & FAULT_JOINT_LIMIT),
           "FSM triggers FALLBACK on joint limit violation");
 
-    /* Inject plant hardware E-STOP */
+    /* Inject plant hardware E-STOP and verify latching */
     in.q[0] = FB_HOME_Q1;
     in.plant_estop = true;
     simplex_fsm_step(&fsm, &in, &out);
-    CHECK(out.state == STATE_ESTOP && isfinite(out.tau_out[0]) && isfinite(out.tau_out[1]),
-          "FSM transitions immediately to STATE_ESTOP on plant_estop");
+    in.plant_estop = false;
+    simplex_output_t out_latched;
+    simplex_fsm_step(&fsm, &in, &out_latched);
+    CHECK(out.state == STATE_ESTOP && (out.fault_mask & FAULT_PLANT_ESTOP) &&
+          out_latched.state == STATE_ESTOP &&
+          isfinite(out.tau_out[0]) && isfinite(out.tau_out[1]),
+          "FSM transitions immediately to STATE_ESTOP and latches until reset");
 }
 
 static int measure_settling_ticks(bool use_nn) {

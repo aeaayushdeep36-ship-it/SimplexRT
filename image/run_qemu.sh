@@ -21,12 +21,17 @@ if [[ ! -f "${DISK_IMG}" ]]; then
     exit 1
 fi
 
-ACCEL_ARGS=(-cpu qemu64)
+ACCEL_ARGS=(-cpu max)
 if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
     echo "[QEMU] KVM hardware acceleration enabled."
     ACCEL_ARGS=(-enable-kvm -cpu host)
 else
     echo "[QEMU] /dev/kvm unavailable; falling back to TCG software emulation."
+fi
+
+KERNEL_ARGS=()
+if [[ -f "${IMG_DIR}/ifs.bin" ]]; then
+    KERNEL_ARGS=(-kernel "${IMG_DIR}/ifs.bin")
 fi
 
 echo "[QEMU] Starting QNX 8.0 (4 vCPUs, 2 GB RAM)..."
@@ -38,8 +43,11 @@ exec qemu-system-x86_64 \
     -smp 4 \
     -m 2048 \
     "${ACCEL_ARGS[@]}" \
+    "${KERNEL_ARGS[@]}" \
     -drive "file=${DISK_IMG},if=ide,cache=writeback" \
     -netdev "user,id=net0,hostfwd=tcp::2222-:22,hostfwd=tcp::9001-:9001,hostfwd=tcp::9002-:9002" \
     -device "virtio-net-pci,netdev=net0" \
+    -object "rng-random,id=rng0,filename=/dev/urandom" \
+    -device "virtio-rng-pci,rng=rng0" \
     -nographic \
     -serial mon:stdio

@@ -29,24 +29,24 @@ if [ -f /opt/simplexrt/nn_weights.bin ]; then
     chmod 0444 /dev/shmem/simplex_weights
 fi
 
-# 3. Start /dev/robot_hw plant simulator on CPU 0 (SCHED_FIFO 55)
+# 3. Start /dev/robot_hw plant simulator on CPU 0 (SCHED_FIFO 55 < gate prio 60)
 echo "[simplex_start] Launching simplex-plant (/dev/robot_hw) on CPU 0..."
 on -C 0 "${BIN_DIR}/simplex-plant" >/tmp/simplex-plant.log 2>&1 &
 waitfor /dev/robot_hw 5
 
-# 4. Start /dev/safety_gate 1 kHz RT loop on CPU 0 (SCHED_FIFO 60)
+# 4. Start /dev/safety_gate 1 kHz RT loop on isolated CPU 0 (SCHED_FIFO 60)
 echo "[simplex_start] Launching simplex-gate (/dev/safety_gate) on CPU 0..."
 on -C 0 "${BIN_DIR}/simplex-gate" >/tmp/simplex-gate.log 2>&1 &
 waitfor /dev/safety_gate 5
 
-# 5. Start sandboxed untrusted AI process under HA supervisor (pins itself to CPUs 1-3 via ThreadCtl)
-echo "[simplex_start] Launching simplex-ai (--supervisor) on CPUs 1-3..."
-"${BIN_DIR}/simplex-ai" --supervisor >/tmp/simplex-ai.log 2>&1 &
+# 5. Start sandboxed untrusted AI process under HA supervisor on CPU 1
+echo "[simplex_start] Launching simplex-ai (--supervisor) on CPU 1..."
+on -C 1 "${BIN_DIR}/simplex-ai" --supervisor >/tmp/simplex-ai.log 2>&1 &
 
-# 6. Start unprivileged telemetry streamer (pins itself to CPUs 1-3 via ThreadCtl)
-echo "[simplex_start] Launching simplex-telem on CPUs 1-3..."
-"${BIN_DIR}/simplex-telem" >/tmp/simplex-telem.log 2>&1 &
+# 6. Start telemetry streamer on CPU 3 (TCP 9001/9002)
+echo "[simplex_start] Launching simplex-telem on CPU 3..."
+on -C 3 "${BIN_DIR}/simplex-telem" >/tmp/simplex-telem.log 2>&1 &
 
 sleep 1
 echo "[simplex_start] All SimplexRT processes running."
-pidin -p simplex-plant -p simplex-gate -p simplex-ai -p simplex-telem -F "%a %b %N %p %H %c"
+pidin -F "%a %b %N %p %H %c" | grep -E "pid|simplex-" || true

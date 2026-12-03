@@ -59,6 +59,7 @@ static void handle_signal(int sig) {
 static void mailbox_write(const torque_cmd_t *cmd, uint64_t rx_cycles) {
     uint64_t s = atomic_load_explicit(&g_ai_mailbox.seq, memory_order_relaxed);
     atomic_store_explicit(&g_ai_mailbox.seq, s + 1u, memory_order_release);
+    atomic_thread_fence(memory_order_acq_rel);
     g_ai_mailbox.cmd             = *cmd;
     g_ai_mailbox.received_cycles = rx_cycles;
     g_ai_mailbox.valid           = 1u;
@@ -86,12 +87,13 @@ static bool mailbox_try_read(torque_cmd_t *out_cmd, uint64_t *out_rx_cycles) {
 static void plant_snap_write(const plant_state_t *ps) {
     uint64_t s = atomic_load_explicit(&g_plant_snap.seq, memory_order_relaxed);
     atomic_store_explicit(&g_plant_snap.seq, s + 1u, memory_order_release);
+    atomic_thread_fence(memory_order_acq_rel);
     g_plant_snap.state = *ps;
     atomic_store_explicit(&g_plant_snap.seq, s + 2u, memory_order_release);
 }
 
 static void plant_snap_read(plant_state_t *out) {
-    for (int tries = 0; tries < 8; ++tries) {
+    for (int tries = 0; tries < 32; ++tries) {
         uint64_t s1 = atomic_load_explicit(&g_plant_snap.seq, memory_order_acquire);
         if (s1 & 1u) continue;
         plant_state_t tmp = g_plant_snap.state;
@@ -101,7 +103,7 @@ static void plant_snap_read(plant_state_t *out) {
             return;
         }
     }
-    *out = g_plant_snap.state;
+    memset(out, 0, sizeof(*out));
 }
 
 /* Resource Manager devctl handler (runs on Receiver Thread: prio 20, CPUs 1-3) */
@@ -133,7 +135,15 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 
     case DCMD_GATE_CTL: {
         if ((size_t)msg->i.nbytes < sizeof(ctl_cmd_t)) return EINVAL;
+        struct _client_info cinfo;
+        if (ConnectClientInfo(ctp->info.scoid, &cinfo, 0) != 0) {
+            return EPERM;
+        }
         const ctl_cmd_t *ctl = (const ctl_cmd_t *)data;
+        if (cinfo.cred.euid == SIMPLEX_UID_AI &&
+            ctl->cmd_type != CTL_CMD_REPORT_SEC_DENIAL) {
+            return EPERM;
+        }
         if (ctl->cmd_type == CTL_CMD_SET_TARGET || ctl->cmd_type == CTL_CMD_SET_HUMAN) {
             ctl_cmd_t fwd = *ctl;
             devctl(g_fd_plant, DCMD_PLANT_SET_SCENE, &fwd, sizeof(fwd), NULL);
@@ -160,11 +170,14 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 static dispatch_t *g_dpp      = NULL;
 static int         g_resmgr_id = -1;
 
-/* Thread 2: Resource Manager server for /dev/safety_gate (prio 20, CPUs 1-3) */
+/* Thread 2: Resource Manager server for /dev/safety_gate (prio 20, CPU 3) */
 static void *resmgr_server_thread(void *arg) {
     (void)arg;
-    unsigned runmask = 0x0Eu; /* CPUs 1-3 */
-    ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask);
+    unsigned runmask = 0x08u; /* CPU 3 (single-CPU mask required by QNX 8.0) */
+    if (ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask) != 0) {
+        perror("simplex-gate: ThreadCtl resmgr RUNMASK");
+        return NULL;
+    }
 
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
@@ -188,7 +201,10 @@ static void *resmgr_server_thread(void *arg) {
 /* Thread 1 (main): Hard Real-Time 1 kHz Control Loop (CPU 0, SCHED_FIFO prio 60) */
 static void run_rt_control_loop(void) {
     unsigned runmask = 0x01u; /* Isolated CPU 0 */
-    ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask);
+    if (ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET, &runmask) != 0) {
+        perror("simplex-gate: ThreadCtl RT RUNMASK");
+        return;
+    }
 
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
@@ -253,6 +269,9 @@ static void run_rt_control_loop(void) {
             missed_ticks          = 0;
             g_telem->max_jitter_us = 0;
             memset(g_telem->jitter_hist_us, 0, sizeof(g_telem->jitter_hist_us));
+            if (fsm.state == STATE_ESTOP) {
+                simplex_fsm_init(&fsm);
+            }
         }
 
         if (tick > 2 && period_cy > period_miss_cy) {
@@ -280,8 +299,11 @@ static void run_rt_control_loop(void) {
             last_rx_cycles = rx_cy;
         }
 
+        const uint64_t age_cy = (ai_seen_once && t_start >= last_rx_cycles)
+            ? (t_start - last_rx_cycles)
+            : 0ULL;
         const double age_ms = ai_seen_once
-            ? simplex_cycles_to_ms(t_start - last_rx_cycles, g_cps)
+            ? simplex_cycles_to_ms(age_cy, g_cps)
             : 1e6;
 
         /* 3. Execute 3-tier Simplex FSM + 2nd-order ECBF */
